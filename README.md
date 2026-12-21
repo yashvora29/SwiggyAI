@@ -50,6 +50,14 @@ Keys are read only by the server.
 
 The three demo students differ on purpose: Riya has a peanut allergy, Arjun has no restrictions, and Dev is Jain with no order history.
 
+## Deploy to Vercel
+
+`vercel.json` already sets everything, so leave Vercel's build fields empty.
+
+- **Website:** built into `client/dist`.
+- **API:** runs as the function `api/index.mjs`, bundled from `server/src/vercel.ts` by `npm run build:api`. Run `npm run build` and commit `api/index.mjs` whenever server code changes.
+- **Storage:** set `MONGODB_URI` (a free MongoDB Atlas database works) so data lasts. Without it, data lives in the function's temporary folder and can reset at any time. The MongoDB connection has not been tested.
+
 ## How it is organised
 
 ```
