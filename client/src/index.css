@@ -1,0 +1,57 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/figtree';
+
+@theme {
+  --font-sans: 'Figtree Variable', system-ui, sans-serif;
+  --color-brand: #fc8019;
+  --color-brand-hover: #f0720a;
+  --color-brand-mark: #e0690a; /* chart marks: 3:1 on white */
+  --color-brand-ink: #a84300;  /* orange text: 4.5:1 on white and tint */
+  --color-tint: #fff2e6;
+  --color-tint-line: #fbd9bb;
+  --color-page: #fbf9f6;
+  --color-card: #ffffff;
+  --color-ink: #231c17;
+  --color-soft: #665c54;
+  --color-line: #e9e3dc;
+  --color-wash: #f4f0eb;
+  --color-good: #17692f;
+  --color-good-tint: #e8f5eb;
+  --color-warn: #7d4e00;
+  --color-warn-tint: #fff4d9;
+  --color-bad: #a8201a;
+  --color-bad-tint: #fdecea;
+  --radius-card: 1rem;
+}
+
+@layer base {
+  html { scroll-behavior: smooth; }
+  body { @apply bg-page font-sans text-ink antialiased; }
+  h1, h2, h3 { text-wrap: balance; }
+  button, [role='button'], select, summary, label:has(input) { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--color-brand-ink); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
+}
+
+@utility field {
+  @apply w-full rounded-xl border border-line bg-card px-3.5 py-2.5 text-[15px] text-ink placeholder:text-soft/70;
+  &:focus { outline: 2px solid var(--color-brand-ink); outline-offset: -1px; }
+  &[aria-invalid='true'] { border-color: var(--color-bad); }
+}
+
+dialog { margin: auto; }
+dialog::backdrop { background: rgb(35 28 23 / 0.5); }
+dialog[open] { animation: rise 0.2s ease-out; }
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+
+/* The bill: a paper receipt with a torn lower edge. Used wherever an all-in price is broken down. */
+.receipt {
+  --tooth: 10px;
+  padding-bottom: calc(1.25rem + var(--tooth));
+  mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / var(--tooth) 51% repeat-x,
+    linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth) / 2) no-repeat;
+}
