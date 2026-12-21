@@ -58,6 +58,10 @@ var config = {
   host: env("HOST") ?? "127.0.0.1",
   port: Number(env("PORT") ?? 4e3),
   mongoUri: env("MONGODB_URI"),
+  /** 'gemini' or 'anthropic'. Empty = Gemini if its key is set, else Anthropic if its key is set, else rules only. */
+  llmProvider: ["gemini", "anthropic"].find((p) => p === env("LLM_PROVIDER")?.toLowerCase()) ?? null,
+  geminiKey: env("GEMINI_API_KEY"),
+  geminiModel: env("GEMINI_MODEL") ?? "gemini-3.5-flash-lite",
   anthropicKey: env("ANTHROPIC_API_KEY"),
   anthropicModel: env("ANTHROPIC_MODEL") ?? "claude-opus-5-5",
   swiggyMcpUrl: env("SWIGGY_MCP_URL") ?? "https://mcp.swiggy.com/food",
@@ -105,23 +109,58 @@ function anthropicProvider(client = new Anthropic({ apiKey: config.anthropicKey,
       return res.parsed_output;
     },
     async wordReply({ message, draft, picks }) {
-      const options = picks.map((p) => `- ${p.dish.name}, ${p.dish.restaurant.name}, ${rupees(p.bill.total)} all-in`).join("\n") || "(none)";
       const res = await client.messages.create({
         model,
         max_tokens: 4e3,
         output_config: { effort: "low" },
         system: WORD_SYSTEM,
-        messages: [{ role: "user", content: `Student message: ${message}
-
-Draft reply: ${draft}
-
-Options shown:
-${options}` }]
+        messages: [{ role: "user", content: wordPrompt(message, draft, picks) }]
       });
       if (res.stop_reason !== "end_turn") throw new Error(`Reply not completed (stop reason: ${res.stop_reason})`);
       return res.content.filter((b) => b.type === "text").map((b) => b.text).join("").trim();
     }
   };
+}
+function geminiProvider(apiKey = config.geminiKey, model = config.geminiModel, fetchImpl = fetch) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const thinking = /^gemini-[12](\.|-)/.test(model) ? {} : { thinkingConfig: { thinkingLevel: "LOW" } };
+  const schema = (({ $schema: _drop, ...rest }) => rest)(z.toJSONSchema(LlmSignalsSchema));
+  async function generate(system, user, generationConfig) {
+    const body = JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: user }] }], generationConfig: { ...thinking, ...generationConfig } });
+    let res = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      res = await fetchImpl(url, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey }, body, signal: AbortSignal.timeout(15e3) });
+      if (res.status !== 429 && res.status < 500) break;
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`Gemini ${res.status}: ${data.error?.message ?? "request failed"}`);
+    if (data.promptFeedback?.blockReason) throw new Error(`Gemini blocked the prompt (${data.promptFeedback.blockReason})`);
+    const c = data.candidates?.[0];
+    if (c?.finishReason !== "STOP") throw new Error(`Gemini did not finish (finish reason: ${c?.finishReason ?? "none"})`);
+    return (c.content?.parts ?? []).filter((p) => !p.thought && typeof p.text === "string").map((p) => p.text).join("").trim();
+  }
+  return {
+    model,
+    async readMessage(message) {
+      const text2 = await generate(READ_SYSTEM, message, { responseMimeType: "application/json", responseJsonSchema: schema, maxOutputTokens: 4e3 });
+      return LlmSignalsSchema.parse(JSON.parse(text2));
+    },
+    async wordReply({ message, draft, picks }) {
+      return generate(WORD_SYSTEM, wordPrompt(message, draft, picks), { maxOutputTokens: 4e3 });
+    }
+  };
+}
+var wordPrompt = (message, draft, picks) => `Student message: ${message}
+
+Draft reply: ${draft}
+
+Options shown:
+${picks.map((p) => `- ${p.dish.name}, ${p.dish.restaurant.name}, ${rupees(p.bill.total)} all-in`).join("\n") || "(none)"}`;
+function llmFromConfig(c = config) {
+  const want = c.llmProvider ?? (c.geminiKey ? "gemini" : c.anthropicKey ? "anthropic" : null);
+  if (want === "gemini") return c.geminiKey ? geminiProvider(c.geminiKey, c.geminiModel) : null;
+  if (want === "anthropic") return c.anthropicKey ? anthropicProvider() : null;
+  return null;
 }
 function wordingIsFaithful(text2, draft, picks) {
   if (!text2 || text2.length > 700) return false;
@@ -510,38 +549,38 @@ function explain(d, r, total, cap, intent, taste) {
 
 // server/src/ai/assistant.ts
 var union2 = (a, b) => [.../* @__PURE__ */ new Set([...a, ...b])];
-function mergeLlm(rules, llm, vocab) {
+function mergeLlm(rules, llm2, vocab) {
   const known = (list, set) => list.map((w) => stem(w.toLowerCase().trim())).filter((w) => set.has(w));
-  const excludeWords = union2(rules.excludeWords, known(llm.exclude_food_words, vocab.content));
-  const allergies = union2(rules.allergies, llm.allergies);
-  const avoidMoods = union2(rules.avoidMoods, llm.avoid_moods);
-  const servings = llm.servings && llm.servings >= 1 && llm.servings <= 20 ? Math.round(llm.servings) : null;
+  const excludeWords = union2(rules.excludeWords, known(llm2.exclude_food_words, vocab.content));
+  const allergies = union2(rules.allergies, llm2.allergies);
+  const avoidMoods = union2(rules.avoidMoods, llm2.avoid_moods);
+  const servings = llm2.servings && llm2.servings >= 1 && llm2.servings <= 20 ? Math.round(llm2.servings) : null;
   return {
     ...rules,
-    maxTotal: rules.maxTotal ?? (rules.minTotal === null && llm.max_total_rupees && llm.max_total_rupees > 0 ? Math.floor(llm.max_total_rupees) : null),
+    maxTotal: rules.maxTotal ?? (rules.minTotal === null && llm2.max_total_rupees && llm2.max_total_rupees > 0 ? Math.floor(llm2.max_total_rupees) : null),
     servings: rules.servings ?? servings,
-    moods: union2(rules.moods, llm.moods).filter((m) => !avoidMoods.includes(m)),
+    moods: union2(rules.moods, llm2.moods).filter((m) => !avoidMoods.includes(m)),
     avoidMoods,
     excludeWords,
-    keywords: union2(rules.keywords, known(llm.food_words, vocab.search)).filter((w) => !excludeWords.includes(w)),
-    wantProtein: rules.wantProtein || llm.wants_protein,
-    diet: rules.diet !== "any" ? rules.diet : llm.diet === "unspecified" ? "any" : llm.diet,
-    noOnionGarlic: rules.noOnionGarlic || llm.no_onion_garlic,
+    keywords: union2(rules.keywords, known(llm2.food_words, vocab.search)).filter((w) => !excludeWords.includes(w)),
+    wantProtein: rules.wantProtein || llm2.wants_protein,
+    diet: rules.diet !== "any" ? rules.diet : llm2.diet === "unspecified" ? "any" : llm2.diet,
+    noOnionGarlic: rules.noOnionGarlic || llm2.no_onion_garlic,
     glutenFree: rules.glutenFree || allergies.includes("gluten"),
     allergies: allergies.filter((a) => a !== "gluten"),
-    action: rules.action ?? (llm.action === "none" ? null : llm.action)
+    action: rules.action ?? (llm2.action === "none" ? null : llm2.action)
   };
 }
 var LIMIT_NAME = { perOrder: "per-order limit", daily: "daily budget", weekly: "weekly budget", monthly: "monthly budget" };
 async function ask(deps, input) {
-  const { dishes: dishes2, llm, log = console.warn } = deps;
+  const { dishes: dishes2, llm: llm2, log = console.warn } = deps;
   const { message, context, controls = {}, student, budget } = input;
   const vocab = vocabulary(dishes2);
   let signals = parseMessage(message, vocab);
   let engine = "deterministic";
-  if (llm) {
+  if (llm2) {
     try {
-      signals = mergeLlm(signals, await llm.readMessage(message), vocab);
+      signals = mergeLlm(signals, await llm2.readMessage(message), vocab);
       engine = "llm";
     } catch (e) {
       log(`LLM could not read the message; using rules only. ${e.message}`);
@@ -594,9 +633,9 @@ async function ask(deps, input) {
     notes.push(`Avoiding ${list.join(" and ")} for this chat, including dishes that may contain traces or do not disclose allergens.`);
   }
   if (intent.servings > 1) notes.push(`Prices are for ${intent.servings} portions in one order.`);
-  if (engine === "llm" && llm) {
+  if (engine === "llm" && llm2) {
     try {
-      const worded = await llm.wordReply({ message, draft: text2, picks: result.picks });
+      const worded = await llm2.wordReply({ message, draft: text2, picks: result.picks });
       if (wordingIsFaithful(worded, text2, result.picks)) text2 = worded;
       else log("LLM wording contained a number we did not calculate; using the template instead.");
     } catch (e) {
@@ -1806,27 +1845,67 @@ function buildMe(s, events, groups, now = /* @__PURE__ */ new Date()) {
 
 // server/src/swiggy/live.ts
 import { z as z3 } from "zod";
+var opt = (t) => t.optional().catch(void 0);
 var Results = z3.object({
   restaurants: z3.array(z3.object({
     id: z3.string().optional(),
     name: z3.string(),
     cuisines: z3.array(z3.string()),
-    avgRating: z3.number().optional(),
-    deliveryTimeMinutes: z3.number().optional(),
-    availabilityStatus: z3.string().optional()
-  }))
+    avgRating: opt(z3.number()),
+    totalRatings: opt(z3.string()),
+    deliveryTimeMinutes: opt(z3.number()),
+    deliveryTimeRange: opt(z3.string()),
+    availabilityStatus: opt(z3.string()),
+    costForTwo: opt(z3.string()),
+    areaName: opt(z3.string()),
+    distanceKm: opt(z3.number()),
+    imageUrl: opt(z3.string()),
+    offer: opt(z3.string()),
+    freeDelivery: opt(z3.string())
+  })),
+  totalRestaurants: opt(z3.number()),
+  hasMore: opt(z3.boolean()),
+  nextOffset: opt(z3.union([z3.number(), z3.string()]))
 });
 var unwrap = (raw) => raw.data && typeof raw.data === "object" ? raw.data : raw;
-async function searchLiveRestaurants(client, query, at) {
-  const raw = await client.call("search_restaurants", { query, ...at });
-  return Results.parse(unwrap(raw)).restaurants.map((r) => ({
+async function searchLiveRestaurants(client, query, at, offset = 0) {
+  const raw = await client.call("search_restaurants", { query, ...at, ...offset ? { offset } : {} });
+  const r = Results.parse(unwrap(raw));
+  const next = r.nextOffset === void 0 ? NaN : Number(r.nextOffset);
+  return {
+    restaurants: r.restaurants.map(toLive),
+    total: r.totalRestaurants ?? null,
+    nextOffset: r.hasMore !== false && Number.isInteger(next) && next > offset ? next : null
+  };
+}
+var AD = /\s*\(Ad\)\s*$/i;
+function toLive(r) {
+  return {
     id: r.id ?? null,
-    name: r.name,
+    name: r.name.replace(AD, ""),
     cuisines: r.cuisines,
     rating: r.avgRating ?? null,
     etaMinutes: r.deliveryTimeMinutes ?? null,
-    status: r.availabilityStatus ?? null
-  }));
+    status: r.availabilityStatus ?? null,
+    ratingCount: r.totalRatings ?? null,
+    etaRange: r.deliveryTimeRange ?? null,
+    costForTwo: r.costForTwo ?? null,
+    area: r.areaName ?? null,
+    distanceKm: r.distanceKm ?? null,
+    imageUrl: swiggyImage(r.imageUrl),
+    offer: r.offer || null,
+    freeDelivery: !!r.freeDelivery,
+    sponsored: AD.test(r.name)
+  };
+}
+function swiggyImage(url) {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.hostname === "media-assets.swiggy.com" ? u.toString() : null;
+  } catch {
+    return null;
+  }
 }
 async function mcpStatus(client) {
   if (!client) return { configured: false, connected: false, tools: [], message: "Not configured. The app is using simulated restaurants and menus." };
@@ -1840,7 +1919,7 @@ async function mcpStatus(client) {
 }
 
 // server/src/app.ts
-function createApp({ store: store2, llm, mcp, now = () => /* @__PURE__ */ new Date() }) {
+function createApp({ store: store2, llm: llm2, mcp, now = () => /* @__PURE__ */ new Date() }) {
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "100kb" }));
@@ -1916,7 +1995,7 @@ function createApp({ store: store2, llm, mcp, now = () => /* @__PURE__ */ new Da
     const body = Ask.parse(req.body);
     const student = await load(store2, studentId(req));
     const at = now();
-    res.json(await ask({ dishes, restaurantOf: getRestaurant, llm }, { ...body, student, budget: summariseBudget(student.budget, student.orders, at), now: at }));
+    res.json(await ask({ dishes, restaurantOf: getRestaurant, llm: llm2 }, { ...body, student, budget: summariseBudget(student.budget, student.orders, at), now: at }));
   });
   api.get("/recommendations", async (req, res) => {
     const student = await load(store2, studentId(req));
@@ -2037,13 +2116,13 @@ function createApp({ store: store2, llm, mcp, now = () => /* @__PURE__ */ new Da
     res.status(201).json({ group: out.group, order: out.orders.find((o) => out.host.orders.some((x) => x.id === o.id)), me: await me(out.host) });
   });
   api.get("/integrations", async (_req, res) => {
-    res.json({ llm: { configured: !!llm, model: llm?.model ?? null }, swiggyMcp: await mcpStatus(mcp), storage: store2.driver.kind === "mongodb" ? "mongodb" : "file" });
+    res.json({ llm: { configured: !!llm2, model: llm2?.model ?? null }, swiggyMcp: await mcpStatus(mcp), storage: store2.driver.kind === "mongodb" ? "mongodb" : "file" });
   });
   api.get("/live/restaurants", async (req, res) => {
     if (!mcp) throw new ApiError(503, "mcp_unavailable", "Swiggy MCP is not configured on this server.");
-    const q = z4.object({ query: z4.string().trim().min(1).max(60), latitude: z4.coerce.number().min(-90).max(90), longitude: z4.coerce.number().min(-180).max(180) }).parse(req.query);
+    const q = z4.object({ query: z4.string().trim().min(1).max(60), latitude: z4.coerce.number().min(-90).max(90), longitude: z4.coerce.number().min(-180).max(180), offset: z4.coerce.number().int().min(0).max(500).default(0) }).parse(req.query);
     try {
-      res.json(await searchLiveRestaurants(mcp, q.query, q));
+      res.json(await searchLiveRestaurants(mcp, q.query, q, q.offset));
     } catch (e) {
       console.error("Swiggy MCP search failed:", e);
       await mcp.reset();
@@ -2346,9 +2425,10 @@ var SwiggyMcpClient = class _SwiggyMcpClient {
 var driver = config.mongoUri ? await mongoDriver(config.mongoUri) : await fileDriver(path4.join(os.tmpdir(), "campusbite", "db.json"));
 var store = new Store(driver);
 await store.seedIfEmpty();
+var llm = llmFromConfig();
 var vercel_default = createApp({
   store,
-  llm: config.anthropicKey ? anthropicProvider() : null,
+  llm,
   mcp: SwiggyMcpClient.fromConfig(config)
 });
 export {
