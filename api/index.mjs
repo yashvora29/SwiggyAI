@@ -1920,11 +1920,11 @@ async function mcpStatus(client) {
 
 // server/src/app.ts
 function createApp({ store: store2, llm: llm2, mcp, now = () => /* @__PURE__ */ new Date() }) {
-  const app = express();
-  app.disable("x-powered-by");
-  app.use(express.json({ limit: "100kb" }));
+  const app2 = express();
+  app2.disable("x-powered-by");
+  app2.use(express.json({ limit: "100kb" }));
   const api = express.Router();
-  app.use("/api", api);
+  app2.use("/api", api);
   const studentId = (req) => req.get("x-student-id") ?? "riya";
   const load = async (db, id) => await db.get("students", id) ?? (() => {
     throw notFound("That student");
@@ -2146,7 +2146,7 @@ function createApp({ store: store2, llm: llm2, mcp, now = () => /* @__PURE__ */ 
       res.status(500).json({ error: { code: "server_error", message: "Something went wrong on our side. Please try again." } });
     }
   });
-  return app;
+  return app2;
 }
 function rateLimit(max, windowMs) {
   const hits = /* @__PURE__ */ new Map();
@@ -2426,11 +2426,23 @@ var driver = config.mongoUri ? await mongoDriver(config.mongoUri) : await fileDr
 var store = new Store(driver);
 await store.seedIfEmpty();
 var llm = llmFromConfig();
-var vercel_default = createApp({
+var app = createApp({
   store,
   llm,
   mcp: SwiggyMcpClient.fromConfig(config)
 });
+function restoreApiPath(url) {
+  const u = new URL(url, "http://local");
+  const p = u.searchParams.get("__path");
+  if (p === null) return url;
+  u.searchParams.delete("__path");
+  return `/api/${p.replace(/^\/+/, "")}${u.search}`;
+}
+function handler(req, res) {
+  req.url = restoreApiPath(req.url ?? "/");
+  return app(req, res);
+}
 export {
-  vercel_default as default
+  handler as default,
+  restoreApiPath
 };
