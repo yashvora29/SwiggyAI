@@ -46,11 +46,13 @@ Turning off order history in My Profile removes past orders from the score.
 
 ## The LLM's part
 
-With `ANTHROPIC_API_KEY` set, Claude (`claude-opus-5-5` unless `ANTHROPIC_MODEL` says otherwise) does two things:
+With `GEMINI_API_KEY` set, Google Gemini (`gemini-3.5-flash-lite` unless `GEMINI_MODEL` says otherwise) does two things. Without it, `ANTHROPIC_API_KEY` selects Claude instead; `LLM_PROVIDER` forces one:
 
 1. **Reads the message** into a fixed schema. Rules win on money. Allergies found by either reader are kept.
 2. **Words the reply** from a draft. If the wording contains a number the app did not calculate, the draft is used instead.
 
 It receives the message, the draft, and the names and prices shown. It does not receive the student's name, saved allergies or order history as profile data, although the draft or message can mention a need the student just raised. If a call fails, the rules answer alone.
 
-To use another provider, implement `LlmProvider` in `llm.ts` and pass it in `index.ts`.
+Gemini is called through its REST API (`generateContent`) with the key in the `x-goog-api-key` header, JSON-schema output built from `LlmSignalsSchema`, and `thinkingLevel: LOW` for speed. Its JSON is validated with the same schema before use, so a malformed answer falls back to the rules.
+
+To use another provider, implement `LlmProvider` in `llm.ts` and add it to `llmFromConfig()`.

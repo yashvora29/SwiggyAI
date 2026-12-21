@@ -7,6 +7,10 @@ export const config = {
   host: env('HOST') ?? '127.0.0.1',
   port: Number(env('PORT') ?? 4000),
   mongoUri: env('MONGODB_URI'),
+  /** 'gemini' or 'anthropic'. Empty = Gemini if its key is set, else Anthropic if its key is set, else rules only. */
+  llmProvider: (['gemini', 'anthropic'] as const).find((p) => p === env('LLM_PROVIDER')?.toLowerCase()) ?? null,
+  geminiKey: env('GEMINI_API_KEY'),
+  geminiModel: env('GEMINI_MODEL') ?? 'gemini-3.5-flash-lite',
   anthropicKey: env('ANTHROPIC_API_KEY'),
   anthropicModel: env('ANTHROPIC_MODEL') ?? 'claude-opus-5-5',
   swiggyMcpUrl: env('SWIGGY_MCP_URL') ?? 'https://mcp.swiggy.com/food',

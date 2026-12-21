@@ -52,14 +52,32 @@ describe('Swiggy OAuth token file', () => {
 });
 
 describe('search_restaurants response shape', () => {
+  const at = { latitude: 12.9, longitude: 77.6 };
+  const stub = (body: Record<string, unknown>, seen: Record<string, unknown>[] = []) =>
+    ({ call: async (_t: string, args: Record<string, unknown>) => { seen.push(args); return body; } }) as unknown as Parameters<typeof import('../src/swiggy/live.ts').searchLiveRestaurants>[0];
+
   it('accepts the unwrapped payload the live server returned on 21 Dec 2026 as well as the documented envelope', async () => {
     const { searchLiveRestaurants } = await import('../src/swiggy/live.ts');
     const r = { id: '229', name: 'Meghana Foods', cuisines: ['Biryani'], avgRating: 4.5, deliveryTimeMinutes: 18, availabilityStatus: 'OPEN' };
-    const at = { latitude: 12.9, longitude: 77.6 };
-    const expected = [{ id: '229', name: 'Meghana Foods', cuisines: ['Biryani'], rating: 4.5, etaMinutes: 18, status: 'OPEN' }];
     for (const body of [{ restaurants: [r], dishes: [], totalRestaurants: 223, query: 'biryani', hasMore: true, nextOffset: 10 }, { success: true, data: { restaurants: [r] } }]) {
-      const stub = { call: async () => body } as unknown as Parameters<typeof searchLiveRestaurants>[0];
-      expect(await searchLiveRestaurants(stub, 'biryani', at)).toEqual(expected);
+      expect((await searchLiveRestaurants(stub(body), 'biryani', at)).restaurants).toMatchObject([{ id: '229', name: 'Meghana Foods', rating: 4.5, etaMinutes: 18, status: 'OPEN' }]);
     }
+  });
+
+  it('flags ads, keeps only Swiggy-hosted images, tolerates bad optional fields and pages with nextOffset', async () => {
+    const { searchLiveRestaurants } = await import('../src/swiggy/live.ts');
+    const seen: Record<string, unknown>[] = [];
+    const page = await searchLiveRestaurants(stub({
+      restaurants: [
+        { id: '1', name: 'Biryon (Ad)', cuisines: ['Biryani'], costForTwo: '₹400 for two', areaName: 'Koramangala', distanceKm: 1.4, deliveryTimeRange: '10-15 MINS', freeDelivery: 'FREE DELIVERY', imageUrl: 'https://media-assets.swiggy.com/a.jpg' },
+        { id: '2', name: 'Elsewhere', cuisines: [], imageUrl: 'https://evil.example/x.jpg', avgRating: '4.2', distanceKm: 'far' },
+      ],
+      totalRestaurants: 223, hasMore: true, nextOffset: '20',
+    }, seen), 'biryani', at, 10);
+    expect(seen[0]).toMatchObject({ query: 'biryani', offset: 10 });
+    expect(page).toMatchObject({ total: 223, nextOffset: 20 });
+    expect(page.restaurants[0]).toMatchObject({ name: 'Biryon', sponsored: true, freeDelivery: true, costForTwo: '₹400 for two', area: 'Koramangala', distanceKm: 1.4, etaRange: '10-15 MINS', imageUrl: 'https://media-assets.swiggy.com/a.jpg' });
+    expect(page.restaurants[1]).toMatchObject({ name: 'Elsewhere', sponsored: false, imageUrl: null, rating: null, distanceKm: null, freeDelivery: false });
+    expect((await searchLiveRestaurants(stub({ restaurants: [], hasMore: false, nextOffset: 30 }), 'x', at)).nextOffset).toBeNull();
   });
 });

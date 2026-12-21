@@ -33,8 +33,9 @@ Copy `.env.example` to `.env`. Every value can stay empty.
 | Variable | Effect when set |
 | --- | --- |
 | `MONGODB_URI` | Stores data in MongoDB instead of `server/.data/db.json` |
-| `ANTHROPIC_API_KEY` | The assistant uses Claude to read messages and word replies. Usage is billed to that key |
-| `SWIGGY_MCP_ACCESS_TOKEN` | Adds live restaurant search from Swiggy MCP to Explore |
+| `GEMINI_API_KEY` | The assistant uses Google Gemini (`GEMINI_MODEL`, default `gemini-3.5-flash-lite`) to read messages and word replies. Usage is billed to that key. Check it with `npm run llm:check` |
+| `ANTHROPIC_API_KEY` | Fallback: Claude is used instead only when no Gemini key is set (or `LLM_PROVIDER=anthropic`) |
+| `SWIGGY_MCP_ACCESS_TOKEN` | Fixed Swiggy MCP token. Locally, prefer `npm run swiggy:login`, which saves refreshable tokens |
 | `HOST` | Network address to listen on. Local only by default, because there is no sign-in |
 
 Keys are read only by the server.
@@ -80,7 +81,7 @@ docs/           Details on the AI engine, sample data and Swiggy MCP
 
 ## Known limits
 
-- The MongoDB driver, live Claude calls and live Swiggy MCP calls have not been run against the real services. Only the default setup, with local file storage and built-in rules, has been tested end to end.
+- Live Swiggy MCP restaurant search has been run against the real service (21 Dec 2026). The MongoDB driver and live Gemini and Claude calls have not; the Gemini provider is tested against a stand-in for its API.
 - There is no sign-in. The browser names a demo student in a header, so do not expose this server publicly as it is.
 - Writes are queued inside one server process. Running several copies against one MongoDB would need transactions.
 - Ingredient, allergen and nutrition values are samples. They must come from verified restaurant partners before anyone relies on them.

@@ -278,4 +278,13 @@ export interface IntegrationStatus {
   storage: 'file' | 'mongodb';
 }
 
-export interface LiveRestaurant { id: string | null; name: string; cuisines: string[]; rating: number | null; etaMinutes: number | null; status: string | null }
+export interface LiveRestaurant {
+  id: string | null; name: string; cuisines: string[]; rating: number | null; etaMinutes: number | null; status: string | null;
+  /** Swiggy's own wording, e.g. "15K+" and "₹400 for two". */
+  ratingCount: string | null; etaRange: string | null; costForTwo: string | null; area: string | null; distanceKm: number | null;
+  /** Only https URLs on Swiggy's image host are passed through. */
+  imageUrl: string | null; offer: string | null; freeDelivery: boolean;
+  /** Swiggy marks paid placements by ending the name in "(Ad)". The marker is moved here and removed from `name`. */
+  sponsored: boolean;
+}
+export interface LiveSearchPage { restaurants: LiveRestaurant[]; total: number | null; nextOffset: number | null }

@@ -7,7 +7,7 @@
  */
 import os from 'node:os';
 import path from 'node:path';
-import { anthropicProvider } from './ai/llm.ts';
+import { llmFromConfig } from './ai/llm.ts';
 import { createApp } from './app.ts';
 import { config } from './config.ts';
 import { fileDriver } from './store/file.ts';
@@ -19,8 +19,9 @@ const driver = config.mongoUri ? await mongoDriver(config.mongoUri) : await file
 const store = new Store(driver);
 await store.seedIfEmpty();
 
+const llm = llmFromConfig();
 export default createApp({
   store,
-  llm: config.anthropicKey ? anthropicProvider() : null,
+  llm,
   mcp: SwiggyMcpClient.fromConfig(config),
 });

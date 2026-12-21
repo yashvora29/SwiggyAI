@@ -31,7 +31,7 @@ try {
   console.log(`\n--- RAW search_restaurants structuredContent (live from Swiggy) ---\n${JSON.stringify(raw, null, 2)}`);
   if ('latitude' in at) {
     const parsed = await searchLiveRestaurants(client, query, at as { latitude: number; longitude: number });
-    console.log(`\n--- What GET /api/live/restaurants returns for this search (${parsed.length} restaurants) ---\n${JSON.stringify(parsed, null, 2)}`);
+    console.log(`\n--- What GET /api/live/restaurants returns for this search (${parsed.restaurants.length} restaurants) ---\n${JSON.stringify(parsed, null, 2)}`);
   }
 } finally {
   await client.reset();

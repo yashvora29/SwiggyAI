@@ -227,9 +227,9 @@ export function createApp({ store, llm, mcp, now = () => new Date() }: AppDeps) 
   });
   api.get('/live/restaurants', async (req, res) => {
     if (!mcp) throw new ApiError(503, 'mcp_unavailable', 'Swiggy MCP is not configured on this server.');
-    const q = z.object({ query: z.string().trim().min(1).max(60), latitude: z.coerce.number().min(-90).max(90), longitude: z.coerce.number().min(-180).max(180) }).parse(req.query);
+    const q = z.object({ query: z.string().trim().min(1).max(60), latitude: z.coerce.number().min(-90).max(90), longitude: z.coerce.number().min(-180).max(180), offset: z.coerce.number().int().min(0).max(500).default(0) }).parse(req.query);
     try {
-      res.json(await searchLiveRestaurants(mcp, q.query, q));
+      res.json(await searchLiveRestaurants(mcp, q.query, q, q.offset));
     } catch (e) {
       console.error('Swiggy MCP search failed:', e);
       await mcp.reset(); // reconnect on the next request, e.g. after a token refresh or a dropped session

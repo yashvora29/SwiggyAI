@@ -161,7 +161,7 @@ describe('integrations', () => {
     await new Promise<void>((done) => { server.close(() => done()); });
     await start();
     expect((await call('GET', '/integrations')).body.swiggyMcp).toMatchObject({ connected: true, tools: ['search_restaurants'] });
-    expect((await call('GET', '/live/restaurants?query=dosa&latitude=12.9&longitude=77.6')).body).toEqual([{ id: null, name: 'Test Kitchen', cuisines: ['Test'], rating: 4.1, etaMinutes: null, status: 'OPEN' }]);
+    expect((await call('GET', '/live/restaurants?query=dosa&latitude=12.9&longitude=77.6')).body).toMatchObject({ restaurants: [{ id: null, name: 'Test Kitchen', cuisines: ['Test'], rating: 4.1, etaMinutes: null, status: 'OPEN', sponsored: false }], nextOffset: null });
     await expect(mcp.call('search_menu', { query: 'x' })).rejects.toThrow('does not offer');
   });
 

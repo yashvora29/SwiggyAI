@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Search, SearchX, Store, X } from 'lucide-react';
-import type { Diet, DishWithRestaurant, IntegrationStatus, LiveRestaurant, Recommendation, Restaurant } from '../../../shared/types.ts';
+import { Clock, MapPin, Search, SearchX, Star, Store, X } from 'lucide-react';
+import type { Diet, DishWithRestaurant, IntegrationStatus, LiveRestaurant, LiveSearchPage, Recommendation, Restaurant } from '../../../shared/types.ts';
 import { CUISINES, rupees } from '../../../shared/labels.ts';
 import { dietaryConflicts, NO_NEEDS } from '../../../shared/diet.ts';
 import { DishCard, Facts } from '../components/food.tsx';
@@ -134,33 +134,77 @@ function LiveSearch() {
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [list, setList] = useState<LiveRestaurant[] | null>(null);
+  const [page, setPage] = useState<(LiveSearchPage & { query: string; at: { latitude: number; longitude: number } }) | null>(null);
   if (!status.data?.swiggyMcp.connected || !status.data.swiggyMcp.tools.includes('search_restaurants')) return null;
 
+  const load = async (q: string, at: { latitude: number; longitude: number }, offset: number) => {
+    try {
+      const res = await api<LiveSearchPage>('GET', `/live/restaurants?${new URLSearchParams({ query: q, latitude: String(at.latitude), longitude: String(at.longitude), offset: String(offset) })}`);
+      setPage((prev) => {
+        const before = offset && prev ? prev.restaurants : [];
+        const seen = new Set(before.map((r) => r.id));
+        return { ...res, query: q, at, restaurants: [...before, ...res.restaurants.filter((r) => !r.id || !seen.has(r.id))] };
+      });
+    } catch (x) { setError(errorText(x)); }
+    setBusy(false);
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError('');
     navigator.geolocation.getCurrentPosition(
-      async ({ coords }) => {
-        try { setList(await api('GET', `/live/restaurants?${new URLSearchParams({ query, latitude: String(coords.latitude), longitude: String(coords.longitude) })}`)); }
-        catch (x) { setError(errorText(x)); }
-        setBusy(false);
-      },
+      ({ coords }) => void load(query.trim(), { latitude: coords.latitude, longitude: coords.longitude }, 0),
       () => { setError('Allow location access to search restaurants near you.'); setBusy(false); },
     );
   };
+  const more = () => { if (page?.nextOffset) { setBusy(true); setError(''); void load(page.query, page.at, page.nextOffset); } };
+
   return (
     <Card className="mt-10">
       <div className="flex flex-wrap items-center gap-2"><h2 className="text-xl font-bold">Live on Swiggy</h2><Badge tone="good">Live data</Badge></div>
-      <p className="mt-1 text-sm text-soft">Real restaurants from Swiggy MCP, for browsing only. Swiggy does not supply allergens here, so these are not checked against your dietary needs. Your location is sent to Swiggy when you search.</p>
+      <p className="mt-1 text-sm text-soft">Real restaurants near you from Swiggy MCP, for browsing only. Swiggy does not supply allergens here, so these are not checked against your dietary needs. Your location is sent to Swiggy when you search.</p>
       <form onSubmit={submit} className="mt-4 flex gap-2">
-        <input required value={query} onChange={(e) => setQuery(e.target.value)} maxLength={60} aria-label="Search live restaurants" placeholder="Biryani" className="field" /><Button type="submit" busy={busy}>Search</Button>
+        <input required value={query} onChange={(e) => setQuery(e.target.value)} maxLength={60} aria-label="Search live restaurants" placeholder="Biryani" className="field" /><Button type="submit" busy={busy && !page?.restaurants.length}>Search</Button>
       </form>
       {error && <p role="alert" className="mt-3 font-medium text-bad">{error}</p>}
-      {list && (list.length ? (
-        <ul className="mt-4 divide-y divide-line">{list.map((r, i) => <li key={r.id ?? i} className="flex items-center gap-3 py-3"><Store className="size-5 text-soft" /><div><p className="font-semibold">{r.name}</p><p className="text-sm text-soft">{[r.cuisines.join(', '), r.rating && `rated ${r.rating}`, r.etaMinutes && `${r.etaMinutes} min`, r.status?.toLowerCase()].filter(Boolean).join(', ')}</p></div></li>)}</ul>
+      {page && (page.restaurants.length ? (
+        <>
+          <p className="mt-4 text-sm text-soft" aria-live="polite">Showing {page.restaurants.length}{page.total ? ` of ${page.total}` : ''} restaurants for “{page.query}”</p>
+          <ul className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{page.restaurants.map((r, i) => <LiveCard key={r.id ?? `i${i}`} r={r} />)}</ul>
+          {page.nextOffset !== null && <div className="mt-5 flex justify-center"><Button look="secondary" onClick={more} busy={busy}>Show more</Button></div>}
+        </>
       ) : <p className="mt-4 text-soft">No live restaurants found for that search.</p>)}
     </Card>
+  );
+}
+
+function LiveCard({ r }: { r: LiveRestaurant }) {
+  const open = !r.status || r.status === 'OPEN';
+  const eta = r.etaRange ? r.etaRange.toLowerCase() : r.etaMinutes ? `${r.etaMinutes} min` : null;
+  const where = [r.area, r.distanceKm !== null && `${r.distanceKm} km`].filter(Boolean).join(' · ');
+  return (
+    <li className={`flex flex-col overflow-hidden rounded-card border border-line bg-card ${open ? '' : 'opacity-60'}`}>
+      <div className="relative aspect-[16/9] bg-wash">
+        {r.imageUrl ? <img src={r.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" className="size-full object-cover" /> : <Store className="absolute inset-0 m-auto size-8 text-soft" />}
+        <span className="absolute top-2 left-2 flex gap-1.5">
+          {r.sponsored && <Badge>Sponsored</Badge>}
+          {!open && <Badge tone="bad">{r.status === 'CLOSED' ? 'Closed' : 'Unavailable'}</Badge>}
+        </span>
+      </div>
+      <div className="flex flex-1 flex-col p-4">
+        <h3 className="leading-snug font-bold">{r.name}</h3>
+        <p className="mt-0.5 line-clamp-1 text-sm text-soft">{r.cuisines.join(', ')}</p>
+        <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-soft">
+          {r.rating !== null && <span className="flex items-center gap-1"><Star className="size-3.5 fill-[#b87700] text-[#b87700]" /><span className="sr-only">Rated </span>{r.rating.toFixed(1)}{r.ratingCount && <span>({r.ratingCount})</span>}</span>}
+          {eta && <span className="flex items-center gap-1"><Clock className="size-3.5" />{eta}</span>}
+          {where && <span className="flex items-center gap-1"><MapPin className="size-3.5" />{where}</span>}
+        </p>
+        <div className="mt-auto flex flex-wrap items-center gap-2 pt-3">
+          {r.costForTwo && <span className="text-sm font-semibold">{r.costForTwo}</span>}
+          {r.freeDelivery && <Badge tone="good">Free delivery</Badge>}
+          {r.offer && <Badge tone="brand">{r.offer}</Badge>}
+        </div>
+      </div>
+    </li>
   );
 }

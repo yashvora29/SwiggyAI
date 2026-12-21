@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
-import { anthropicProvider } from './ai/llm.ts';
+import { llmFromConfig } from './ai/llm.ts';
 import { createApp } from './app.ts';
 import { config } from './config.ts';
 import { fileDriver } from './store/file.ts';
@@ -15,9 +15,10 @@ const store = new Store(driver);
 await store.seedIfEmpty();
 
 const mcp = SwiggyMcpClient.fromConfig(config);
+const llm = llmFromConfig();
 const app = createApp({
   store,
-  llm: config.anthropicKey ? anthropicProvider() : null,
+  llm,
   mcp,
 });
 
@@ -30,5 +31,5 @@ if (fs.existsSync(dist)) {
 
 app.listen(config.port, config.host, (err?: Error) => {
   if (err) throw err;
-  console.log(`CampusBite API on http://localhost:${config.port}  storage=${driver.kind}  llm=${config.anthropicKey ? config.anthropicModel : 'off'}  swiggy-mcp=${mcp ? (config.swiggyMcpToken ? 'token' : 'oauth') : 'mock'}`);
+  console.log(`CampusBite API on http://localhost:${config.port}  storage=${driver.kind}  llm=${llm?.model ?? 'off'}  swiggy-mcp=${mcp ? (config.swiggyMcpToken ? 'token' : 'oauth') : 'mock'}`);
 });
