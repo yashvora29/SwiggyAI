@@ -2,7 +2,7 @@
 
 // server/src/vercel.ts
 import os from "node:os";
-import path2 from "node:path";
+import path4 from "node:path";
 
 // server/src/ai/llm.ts
 import Anthropic from "@anthropic-ai/sdk";
@@ -51,6 +51,7 @@ var dietLabel = (id) => DIETS.find((d) => d.id === id)?.label ?? id;
 var rupees = (n) => `\u20B9${n.toLocaleString("en-IN")}`;
 
 // server/src/config.ts
+import path from "node:path";
 var env = (k) => process.env[k]?.trim() || null;
 var config = {
   /** Local-only by default because the prototype has no sign-in. Set HOST=0.0.0.0 to expose it. */
@@ -60,7 +61,10 @@ var config = {
   anthropicKey: env("ANTHROPIC_API_KEY"),
   anthropicModel: env("ANTHROPIC_MODEL") ?? "claude-opus-5-5",
   swiggyMcpUrl: env("SWIGGY_MCP_URL") ?? "https://mcp.swiggy.com/food",
-  swiggyMcpToken: env("SWIGGY_MCP_ACCESS_TOKEN")
+  /** Optional fixed token. Leave empty to use the refreshable tokens saved by `npm run swiggy:login`. */
+  swiggyMcpToken: env("SWIGGY_MCP_ACCESS_TOKEN"),
+  /** Written by `npm run swiggy:login`. Gitignored (server/.data/). */
+  swiggyTokenFile: env("SWIGGY_MCP_TOKEN_FILE") ?? path.join(import.meta.dirname, "../.data/swiggy-oauth.json")
 };
 
 // server/src/ai/llm.ts
@@ -1427,8 +1431,8 @@ var Budget = z2.object({
   weekly: rupee("Weekly budget", 20, 5e4),
   monthly: rupee("Monthly budget", 20, 2e5)
 }).superRefine((b, ctx) => {
-  const check = (ok, path3, message) => {
-    if (!ok) ctx.addIssue({ code: "custom", path: [path3], message });
+  const check = (ok, path5, message) => {
+    if (!ok) ctx.addIssue({ code: "custom", path: [path5], message });
   };
   check(b.perOrder <= b.daily, "perOrder", "Per-order limit cannot be more than your daily budget.");
   check(b.daily <= b.weekly, "daily", "Daily budget cannot be more than your weekly budget.");
@@ -1802,21 +1806,20 @@ function buildMe(s, events, groups, now = /* @__PURE__ */ new Date()) {
 
 // server/src/swiggy/live.ts
 import { z as z3 } from "zod";
-var SearchRestaurants = z3.object({
-  data: z3.object({
-    restaurants: z3.array(z3.object({
-      id: z3.string().optional(),
-      name: z3.string(),
-      cuisines: z3.array(z3.string()),
-      avgRating: z3.number().optional(),
-      deliveryTimeMinutes: z3.number().optional(),
-      availabilityStatus: z3.string().optional()
-    }))
-  })
+var Results = z3.object({
+  restaurants: z3.array(z3.object({
+    id: z3.string().optional(),
+    name: z3.string(),
+    cuisines: z3.array(z3.string()),
+    avgRating: z3.number().optional(),
+    deliveryTimeMinutes: z3.number().optional(),
+    availabilityStatus: z3.string().optional()
+  }))
 });
+var unwrap = (raw) => raw.data && typeof raw.data === "object" ? raw.data : raw;
 async function searchLiveRestaurants(client, query, at) {
   const raw = await client.call("search_restaurants", { query, ...at });
-  return SearchRestaurants.parse(raw).data.restaurants.map((r) => ({
+  return Results.parse(unwrap(raw)).restaurants.map((r) => ({
     id: r.id ?? null,
     name: r.name,
     cuisines: r.cuisines,
@@ -1831,7 +1834,8 @@ async function mcpStatus(client) {
     const tools = await client.connect();
     return { configured: true, connected: true, tools, message: "Connected. Live restaurant search is available in Explore." };
   } catch {
-    return { configured: true, connected: false, tools: [], message: "Configured, but the server did not accept the connection. The access token may have expired." };
+    await client.reset();
+    return { configured: true, connected: false, tools: [], message: "Configured, but the server did not accept the connection. Run `npm run swiggy:login` to sign in again." };
   }
 }
 
@@ -2042,6 +2046,7 @@ function createApp({ store: store2, llm, mcp, now = () => /* @__PURE__ */ new Da
       res.json(await searchLiveRestaurants(mcp, q.query, q));
     } catch (e) {
       console.error("Swiggy MCP search failed:", e);
+      await mcp.reset();
       throw new ApiError(502, "mcp_failed", "Swiggy did not return results. Demo data is not shown in its place.");
     }
   });
@@ -2076,7 +2081,7 @@ function rateLimit(max, windowMs) {
 
 // server/src/store/file.ts
 import fs from "node:fs/promises";
-import path from "node:path";
+import path2 from "node:path";
 
 // server/src/data/campus.ts
 function seedEvents(now = /* @__PURE__ */ new Date()) {
@@ -2154,7 +2159,7 @@ async function fileDriver(file) {
   }
   const save = async () => {
     if (!file) return;
-    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.mkdir(path2.dirname(file), { recursive: true });
     await fs.writeFile(`${file}.tmp`, JSON.stringify(data));
     await fs.rename(`${file}.tmp`, file);
   };
@@ -2201,6 +2206,85 @@ async function mongoDriver(uri) {
 // server/src/swiggy/client.ts
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+
+// server/src/swiggy/auth.ts
+import fs2 from "node:fs";
+import path3 from "node:path";
+var SwiggyAuthError = class extends Error {
+  /** True when only a new phone + OTP sign-in can fix it (refresh token rejected or session revoked). */
+  constructor(message, needsLogin) {
+    super(message);
+    this.needsLogin = needsLogin;
+  }
+  needsLogin;
+};
+async function tokenRequest(endpoint, params) {
+  let res = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(params) });
+  if (res.status === 415 || res.status === 400 && (await res.clone().json().catch(() => ({}))).error === "invalid_request") {
+    res = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" }, body: new URLSearchParams(params) });
+  }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || !body.access_token) {
+    const msg = `Swiggy token request failed (${res.status} ${body.error ?? ""}): ${body.error_description ?? "no access_token"}`;
+    throw new SwiggyAuthError(msg, body.error === "invalid_grant" || res.status === 419);
+  }
+  return body;
+}
+function fromToken(t, previousRefresh) {
+  return { accessToken: t.access_token, refreshToken: t.refresh_token ?? previousRefresh, expiresAt: t.expires_in ? Date.now() + t.expires_in * 1e3 : null };
+}
+var SwiggyTokenFile = class {
+  constructor(file) {
+    this.file = file;
+  }
+  file;
+  refreshing = null;
+  exists() {
+    return fs2.existsSync(this.file);
+  }
+  read() {
+    if (!this.exists()) throw new SwiggyAuthError("Not signed in to Swiggy. Run `npm run swiggy:login`.", true);
+    return JSON.parse(fs2.readFileSync(this.file, "utf8"));
+  }
+  write(s) {
+    fs2.mkdirSync(path3.dirname(this.file), { recursive: true });
+    fs2.writeFileSync(this.file, JSON.stringify(s, null, 2), { mode: 384 });
+  }
+  /** A usable access token, refreshed first if it expires within a minute. */
+  async accessToken() {
+    const s = this.read();
+    if (s.expiresAt !== null && s.expiresAt - Date.now() < 6e4 && s.refreshToken) return (await this.refresh()).accessToken;
+    return s.accessToken;
+  }
+  /** One refresh at a time, so two requests never spend the same rotating refresh token. */
+  refresh() {
+    this.refreshing ??= (async () => {
+      const s = this.read();
+      if (!s.refreshToken) throw new SwiggyAuthError("Swiggy access token expired and there is no refresh token. Run `npm run swiggy:login`.", true);
+      const t = await tokenRequest(s.tokenEndpoint, { grant_type: "refresh_token", refresh_token: s.refreshToken, client_id: s.clientId });
+      const next = { ...s, ...fromToken(t, s.refreshToken) };
+      this.write(next);
+      return next;
+    })().finally(() => {
+      this.refreshing = null;
+    });
+    return this.refreshing;
+  }
+  /** `fetch` for the MCP transport: adds the bearer token, and on 401 refreshes once and retries. */
+  fetch = async (url, init) => {
+    const send = (token) => {
+      const headers = new Headers(init?.headers);
+      headers.set("Authorization", `Bearer ${token}`);
+      return fetch(url, { ...init, headers });
+    };
+    const res = await send(await this.accessToken());
+    if (res.status === 419) throw new SwiggyAuthError("Swiggy revoked this session. Run `npm run swiggy:login` again.", true);
+    if (res.status !== 401) return res;
+    return send((await this.refresh()).accessToken);
+  };
+};
+
+// server/src/swiggy/client.ts
 var ALLOWED_TOOLS = ["get_addresses", "search_restaurants", "search_menu", "get_restaurant_menu"];
 var SwiggyMcpClient = class _SwiggyMcpClient {
   client = null;
@@ -2209,14 +2293,38 @@ var SwiggyMcpClient = class _SwiggyMcpClient {
   constructor(makeTransport) {
     this.makeTransport = makeTransport;
   }
+  /** A fixed access token, e.g. from an env var. It is not refreshed, so it stops working when it expires. */
   static http(url, token) {
     return new _SwiggyMcpClient(() => new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+  }
+  /** Tokens from `npm run swiggy:login`, refreshed automatically and written back to the token file. */
+  static oauth(url, tokens) {
+    return new _SwiggyMcpClient(() => new StreamableHTTPClientTransport(new URL(url), { fetch: tokens.fetch }));
+  }
+  /** Picks the connection from config: an explicit token wins, then the OAuth token file, else none (mock data). */
+  static fromConfig(c) {
+    if (c.swiggyMcpToken) return _SwiggyMcpClient.http(c.swiggyMcpUrl, c.swiggyMcpToken);
+    const file = new SwiggyTokenFile(c.swiggyTokenFile);
+    return file.exists() ? _SwiggyMcpClient.oauth(c.swiggyMcpUrl, file) : null;
+  }
+  /** Drops the connection so the next call reconnects (used after an auth failure). */
+  async reset() {
+    const c = this.client;
+    this.client = null;
+    await c?.close().catch(() => {
+    });
   }
   /** Connect once and read the server's own tool list. Returns the allowed tools it really offers. */
   async connect() {
     if (!this.client) {
       const client = new Client({ name: "campusbite-prototype", version: "1.0.0" });
-      await client.connect(this.makeTransport());
+      try {
+        await client.connect(this.makeTransport());
+      } catch (e) {
+        await client.close().catch(() => {
+        });
+        throw e;
+      }
       const { tools } = await client.listTools();
       this.available = new Set(tools.map((t) => t.name));
       this.client = client;
@@ -2235,13 +2343,13 @@ var SwiggyMcpClient = class _SwiggyMcpClient {
 };
 
 // server/src/vercel.ts
-var driver = config.mongoUri ? await mongoDriver(config.mongoUri) : await fileDriver(path2.join(os.tmpdir(), "campusbite", "db.json"));
+var driver = config.mongoUri ? await mongoDriver(config.mongoUri) : await fileDriver(path4.join(os.tmpdir(), "campusbite", "db.json"));
 var store = new Store(driver);
 await store.seedIfEmpty();
 var vercel_default = createApp({
   store,
   llm: config.anthropicKey ? anthropicProvider() : null,
-  mcp: config.swiggyMcpToken ? SwiggyMcpClient.http(config.swiggyMcpUrl, config.swiggyMcpToken) : null
+  mcp: SwiggyMcpClient.fromConfig(config)
 });
 export {
   vercel_default as default
