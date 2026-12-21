@@ -232,6 +232,7 @@ export function createApp({ store, llm, mcp, now = () => new Date() }: AppDeps) 
       res.json(await searchLiveRestaurants(mcp, q.query, q));
     } catch (e) {
       console.error('Swiggy MCP search failed:', e);
+      await mcp.reset(); // reconnect on the next request, e.g. after a token refresh or a dropped session
       throw new ApiError(502, 'mcp_failed', 'Swiggy did not return results. Demo data is not shown in its place.');
     }
   });

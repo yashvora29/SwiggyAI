@@ -14,10 +14,11 @@ const driver = config.mongoUri ? await mongoDriver(config.mongoUri) : await file
 const store = new Store(driver);
 await store.seedIfEmpty();
 
+const mcp = SwiggyMcpClient.fromConfig(config);
 const app = createApp({
   store,
   llm: config.anthropicKey ? anthropicProvider() : null,
-  mcp: config.swiggyMcpToken ? SwiggyMcpClient.http(config.swiggyMcpUrl, config.swiggyMcpToken) : null,
+  mcp,
 });
 
 // After `npm run build`, this one server also serves the web app.
@@ -29,5 +30,5 @@ if (fs.existsSync(dist)) {
 
 app.listen(config.port, config.host, (err?: Error) => {
   if (err) throw err;
-  console.log(`CampusBite API on http://localhost:${config.port}  storage=${driver.kind}  llm=${config.anthropicKey ? config.anthropicModel : 'off'}  swiggy-mcp=${config.swiggyMcpToken ? 'on' : 'mock'}`);
+  console.log(`CampusBite API on http://localhost:${config.port}  storage=${driver.kind}  llm=${config.anthropicKey ? config.anthropicModel : 'off'}  swiggy-mcp=${mcp ? (config.swiggyMcpToken ? 'token' : 'oauth') : 'mock'}`);
 });

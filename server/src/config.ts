@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 const env = (k: string) => process.env[k]?.trim() || null;
 
 export const config = {
@@ -8,5 +10,8 @@ export const config = {
   anthropicKey: env('ANTHROPIC_API_KEY'),
   anthropicModel: env('ANTHROPIC_MODEL') ?? 'claude-opus-5-5',
   swiggyMcpUrl: env('SWIGGY_MCP_URL') ?? 'https://mcp.swiggy.com/food',
+  /** Optional fixed token. Leave empty to use the refreshable tokens saved by `npm run swiggy:login`. */
   swiggyMcpToken: env('SWIGGY_MCP_ACCESS_TOKEN'),
+  /** Written by `npm run swiggy:login`. Gitignored (server/.data/). */
+  swiggyTokenFile: env('SWIGGY_MCP_TOKEN_FILE') ?? path.join(import.meta.dirname, '../.data/swiggy-oauth.json'),
 };

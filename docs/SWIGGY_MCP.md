@@ -2,7 +2,15 @@
 
 ## Status
 
-Not connected to a live account. On 20 December 2026 an unauthenticated request to `https://mcp.swiggy.com/food` returned `401 Authentication required`. The app therefore runs on sample data, and the live path has been tested only against a stand-in MCP server.
+Connected and verified live on 21 December 2026, signed in through `npm run swiggy:login`:
+
+- The server offers all four allowed tools: `get_addresses`, `search_restaurants`, `search_menu`, `get_restaurant_menu`.
+- `search_restaurants` for "biryani" at 12.9352, 77.6245 (Koramangala) returned 10 of 223 real restaurants, with `hasMore` and `nextOffset`.
+- `GET /api/live/restaurants` returned live results through the running server.
+
+**Differs from the docs:** the live `structuredContent` is the payload itself (`{ restaurants, dishes, total, totalRestaurants, totalDishes, query, hasMore, nextOffset }`), not the documented `{ success, data }` envelope. `live.ts` accepts both. Restaurants also carry undocumented `freeDelivery` and `oneLogo` fields, and names of sponsored listings end in "(Ad)".
+
+Only restaurant search is live. Every menu, price, cart, order, offer, event and reward in the app is still sample data.
 
 The client follows Swiggy's published [builder docs](https://mcp.swiggy.com/builders/docs/) and [tool reference](https://mcp.swiggy.com/builders/docs/reference/food/search_restaurants/), read on the same date.
 
@@ -10,6 +18,9 @@ The client follows Swiggy's published [builder docs](https://mcp.swiggy.com/buil
 
 | File | Role |
 | --- | --- |
+| `server/src/swiggy/auth.ts` | OAuth 2.1: discovery, dynamic client registration, PKCE, token exchange, rotating refresh on 401 |
+| `scripts/swiggy-login.ts` | `npm run swiggy:login`: one-time phone + OTP sign-in through `http://localhost:8787/callback` |
+| `scripts/swiggy-search.ts` | `npm run swiggy:search -- "biryani" 12.9352 77.6245`: live search from the terminal, prints the raw response |
 | `server/src/swiggy/client.ts` | Connects, lists the server's tools, and calls only tools that are both on our allow-list and offered by the server |
 | `server/src/swiggy/live.ts` | Runs `search_restaurants`, checks the response shape, and reports connection status |
 | `GET /api/live/restaurants` | Live search. Returns an error, never sample data, if Swiggy fails |
@@ -17,11 +28,14 @@ The client follows Swiggy's published [builder docs](https://mcp.swiggy.com/buil
 
 ## Connect it
 
-1. Get an OAuth 2.1 access token through Swiggy's flow (PKCE, phone and OTP). Localhost redirects work for development. Production needs approval from Swiggy.
-2. Put it in `.env` as `SWIGGY_MCP_ACCESS_TOKEN`.
-3. Restart and check **My Profile > What is live and what is simulated**.
+1. Run `npm run swiggy:login` and sign in with your Swiggy phone number and OTP in the browser tab it opens.
+   Tokens are saved to `server/.data/swiggy-oauth.json` (gitignored) and refreshed automatically; refresh tokens rotate and each new one is written back.
+2. Check it: `npm run swiggy:search -- "biryani" 12.9352 77.6245`, or `-- "dosa" --address` for your default saved address.
+3. Restart the server (it logs `swiggy-mcp=oauth`) and check **My Profile > What is live and what is simulated**.
 
-The prototype does not run the sign-in flow or refresh tokens. A real release needs both, with one token per student.
+`SWIGGY_MCP_ACCESS_TOKEN` in `.env` still works and takes precedence, but it is not refreshed. On Vercel there is no token file, so only that variable applies there.
+
+Limits: this is one Swiggy account for the whole server, which is fine for a local demo. A real release needs per-student sign-in with tokens stored per user, and a production redirect URI allowlisted by Swiggy (localhost is allowed only for development).
 
 ## Where the rest belongs
 

@@ -22,5 +22,5 @@ await store.seedIfEmpty();
 export default createApp({
   store,
   llm: config.anthropicKey ? anthropicProvider() : null,
-  mcp: config.swiggyMcpToken ? SwiggyMcpClient.http(config.swiggyMcpUrl, config.swiggyMcpToken) : null,
+  mcp: SwiggyMcpClient.fromConfig(config),
 });
